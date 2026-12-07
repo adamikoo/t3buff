@@ -24,6 +24,9 @@ T3 Code must not be running while this writes its settings: T3 writes its own
 copy on quit and can undo the install. Close it, click Install, then let the
 setup start it again — Freebuff appears in the model picker.
 
+On a successful install the window closes itself after a short delay; on any
+error it stays open so the messages above can be read.
+
 The window is a thin shell over the same installer, which also runs on its own:
 
 ```sh
