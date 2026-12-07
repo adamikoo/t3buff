@@ -157,6 +157,7 @@ export class FreebuffCli {
     this.#write("\r");
   }
 
+
   #write(text) {
     if (!this.#child || this.#exited !== null) return;
     this.#child.stdin.write(text);

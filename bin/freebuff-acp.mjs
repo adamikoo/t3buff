@@ -165,9 +165,10 @@ if (args.includes("--serve-usage")) {
     const applied = new Map();
     const warmPool = new Map();
     const warmup = async (cwd = process.cwd()) => {
-      if (warmPool.has(cwd)) return;
-      const cli = new FreebuffCli({ cwd, log, onHours: (hours) => void rememberHours(hours) });
-      try { await cli.ensureStarted(); warmPool.set(cwd, cli); log(`warmed up CLI for ${cwd}`); }
+      const effectiveCwd = cwd === os.homedir() ? path.join(os.homedir(), "Desktop") : cwd;
+      if (warmPool.has(effectiveCwd)) return;
+      const cli = new FreebuffCli({ cwd: effectiveCwd, log, onHours: (hours) => void rememberHours(hours) });
+      try { await cli.ensureStarted(); warmPool.set(effectiveCwd, cli); log(`warmed up CLI for ${effectiveCwd}`); }
       catch (error) { log(`warmup failed: ${error instanceof Error ? error.message : String(error)}`); try { await cli.dispose(); } catch { /* ignore */ } }
     };
     return {
@@ -177,8 +178,11 @@ if (args.includes("--serve-usage")) {
       },
       async createSession({ cwd }) {
         const id = `${cwd}#${sessions.size + 1}`;
-        const cli = warmPool.get(cwd) ?? new FreebuffCli({ cwd, log, onHours: (hours) => void rememberHours(hours) });
-        warmPool.delete(cwd);
+        // The CLI shows a folder picker (and exits) when --cwd is the bare
+        // home directory, so fall back to a real project dir there.
+        const effectiveCwd = cwd === os.homedir() ? path.join(os.homedir(), "Desktop") : cwd;
+        const cli = warmPool.get(effectiveCwd) ?? new FreebuffCli({ cwd: effectiveCwd, log, onHours: (hours) => void rememberHours(hours) });
+        warmPool.delete(effectiveCwd);
         sessions.set(id, { cwd, cli });
         latestCli = cli;
         // Discover the full model list (scrolls the picker, so it captures
