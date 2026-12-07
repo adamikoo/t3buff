@@ -212,10 +212,10 @@ if (args.includes("--serve-usage")) {
           applied.set(handle, selection);
           const label = wantsModel ? pickerLabelForModel(modelId, getModels()) : null;
           if (wantsModel && !label) {
-            throw new FreebuffCliError(
-              `Freebuff does not offer "${modelId}" on this CLI build. Pick one of: ${getModels().map((m) => m.name ?? m.modelId).join(", ")}.`,
-              { code: "model_not_offered", model: modelId, rows: getModels().map((m) => m.name ?? m.modelId) },
-            );
+            // A stale thread may still reference a model this CLI build does
+            // not offer (e.g. "beam-1.0"). Fall back to the default instead of
+            // erroring out; the default is always offered.
+            log(`model "${modelId}" is not offered by this CLI build; falling back to the default`);
           }
           if (label) {
             const model = await session.cli.selectModel(label).catch((error) => ({ ok: false, reason: error.message }));
