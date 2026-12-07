@@ -32,7 +32,7 @@ const option = (name, fallback) => {
 const INSTANCE_ID = option("--instance", "freebuff");
 const USAGE_SOURCE_ID = "freebuff-hours";
 const USAGE_URL = `http://127.0.0.1:${option("--usage-port", "8791")}/usage`;
-const COPY_ENTRIES = ["bin", "src", "scripts", "patches", "freebuff-logo.png", "package.json", "README.md"];
+const COPY_ENTRIES = ["bin", "src", "scripts", "patches", "freebuff-logo.png", "package.json", "README.md", "asar"];
 
 const home = os.homedir();
 const installDir = path.resolve(
@@ -232,6 +232,75 @@ async function status() {
   return { problems, notes, installDir, settingsPath, version: manifest?.version ?? null };
 }
 
+// Patch the installed (packaged) T3 Code app so the Freebuff logo and the
+// updated UI actually show up. This rewrites server.asar, so it is NOT
+// update-independent: a T3 update replaces server.asar and this step must be
+// re-run. Best-effort: any failure is reported but does not fail the install.
+async function patchInstalledClient(t3Dir) {
+  if (!t3Dir) return;
+  const asarPath = path.join(t3Dir, "resources", "server.asar");
+  if (!(await exists(asarPath))) {
+    say(`! no server.asar at ${asarPath}; skipping client patch`);
+    return;
+  }
+  const backup = `${asarPath}.bak`;
+  if (!(await exists(backup))) {
+    await fs.copyFile(asarPath, backup);
+    say(`backed up server.asar to ${backup}`);
+  }
+  const asarCli = path.join(installDir, "asar", "bin", "asar.js");
+  if (!(await exists(asarCli))) {
+    say("! asar tooling missing; skipping client patch");
+    return;
+  }
+  // Locate the bundled patched client build.
+  let clientTar = path.join(installDir, "client.tar.gz");
+  if (!(await exists(clientTar))) {
+    // Embedded payloads extract flat; also check a client/ dir.
+    const clientDir = path.join(installDir, "client", "dist");
+    if (await exists(clientDir)) clientTar = null;
+    else {
+      say("! patched client build not bundled; skipping client patch");
+      return;
+    }
+  }
+  const work = path.join(os.tmpdir(), `freebuff-asar-${Date.now()}`);
+  await fs.mkdir(work, { recursive: true });
+  try {
+    const extractDir = path.join(work, "extract");
+    await fs.mkdir(extractDir, { recursive: true });
+    execFileSync(process.execPath, [asarCli, "extract", asarPath, extractDir], { stdio: "pipe" });
+    const clientDest = path.join(extractDir, "apps", "server", "dist", "client");
+    await fs.rm(clientDest, { recursive: true, force: true });
+    await fs.mkdir(clientDest, { recursive: true });
+    if (clientTar) {
+      const clientExtract = path.join(work, "client");
+      await fs.mkdir(clientExtract, { recursive: true });
+      const tarBin = process.platform === "win32"
+        ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
+        : "tar";
+      execFileSync(tarBin, ["-xzf", clientTar, "-C", clientExtract], { stdio: "pipe" });
+      // tarball contains dist/...
+      const srcClient = path.join(clientExtract, "dist");
+      await fs.cp(srcClient, clientDest, { recursive: true, force: true });
+    } else {
+      const srcClient = path.join(installDir, "client", "dist");
+      await fs.cp(srcClient, clientDest, { recursive: true, force: true });
+    }
+    const newAsar = path.join(work, "server.asar.new");
+    execFileSync(process.execPath, [asarCli, "pack", extractDir, newAsar], { stdio: "pipe" });
+    await fs.copyFile(newAsar, asarPath);
+    say(`patched T3 client in ${asarPath} (backup: ${backup})`);
+    say("note: a T3 Code update replaces server.asar; re-run this installer to restore the logo");
+  } catch (error) {
+    say(`! client patch failed: ${error.message}`);
+    // restore backup on failure
+    try { await fs.copyFile(backup, asarPath); } catch {}
+  } finally {
+    await fs.rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 if (flag("--verify")) {
   const result = await status();
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -299,6 +368,36 @@ if (t3SourcePath) {
   }
   say("next: rebuild T3 Code (bun run build) so the logo and hours rendering take effect");
   }
+}
+
+// Patch the installed T3 Code client so the Freebuff logo and updated UI show.
+// Best-effort: requires server.asar + bundled client build + tar.
+const resolvedT3 = t3Path || (await (async () => {
+  // auto-detect installed T3 Code location
+  const roots = [
+    path.join(process.env.LOCALAPPDATA ?? "", "Programs"),
+    "C:\\Program Files",
+    "C:\\Program Files (x86)",
+  ];
+  for (const root of roots) {
+    if (!(await exists(root))) continue;
+    // search shallow
+    try {
+      const entries = await fs.readdir(root, { withFileTypes: true });
+      for (const e of entries) {
+        if (e.isDirectory() && /t3/i.test(e.name)) {
+          const exe = path.join(root, e.name, "T3 Code.exe");
+          const exe2 = path.join(root, e.name, "T3 Code (Nightly).exe");
+          if (await exists(exe) || await exists(exe2)) return path.join(root, e.name);
+        }
+      }
+    } catch {}
+  }
+  return null;
+})());
+if (resolvedT3) {
+  say(`patching installed T3 client at ${resolvedT3}...`);
+  await patchInstalledClient(resolvedT3);
 }
 
 await writeSettings(registerProvider);
