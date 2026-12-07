@@ -1,7 +1,3 @@
-diff --git a/apps/web/public/freebuff-logo.png b/apps/web/public/freebuff-logo.png
-new file mode 100644
-index 00000000..f4779cb4
-Binary files /dev/null and b/apps/web/public/freebuff-logo.png differ
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
 index a568a6fd..49966f67 100644
 --- a/apps/web/src/components/ChatView.tsx
