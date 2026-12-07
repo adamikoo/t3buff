@@ -228,6 +228,73 @@ index 7d144743..2e27d16b 100644
                        {reset ? ` · ${reset}` : ""}
                      </span>
                    </div>
+diff --git a/apps/web/src/hooks/useFreebuffHours.ts b/apps/web/src/hooks/useFreebuffHours.ts
+new file mode 100644
+index 00000000..cb2c02d2
+--- /dev/null
++++ b/apps/web/src/hooks/useFreebuffHours.ts
+@@ -0,0 +1,60 @@
++import { useEffect, useState } from "react";
++
++export interface FreebuffHours {
++  readonly usedUnits: number;
++  readonly limitUnits: number;
++  readonly remainingHours: number;
++  readonly usedPercent: number;
++}
++
++const URL = "http://127.0.0.1:8791/usage";
++const POLL_MS = 30_000;
++
++export function useFreebuffHours(enabled: boolean): FreebuffHours | null {
++  const [state, setState] = useState<FreebuffHours | null>(null);
++
++  useEffect(() => {
++    if (!enabled) return;
++    let cancelled = false;
++
++    const read = async () => {
++      try {
++        const response = await fetch(URL, { cache: "no-store" });
++        if (!response.ok) return;
++        const json = (await response.json()) as {
++          accounts?: Array<{
++            windows?: Array<{
++              unit?: string;
++              usedUnits?: number;
++              limitUnits?: number;
++              usedPercent?: number;
++            }>;
++          }>;
++        };
++        const window = json.accounts?.[0]?.windows?.[0];
++        if (!window || window.unit !== "hours") return;
++        const usedUnits = Number(window.usedUnits ?? 0);
++        const limitUnits = Number(window.limitUnits ?? 0);
++        if (!Number.isFinite(usedUnits) || !Number.isFinite(limitUnits) || limitUnits <= 0) return;
++        if (cancelled) return;
++        setState({
++          usedUnits,
++          limitUnits,
++          remainingHours: Math.max(0, limitUnits - usedUnits),
++          usedPercent: Number(window.usedPercent ?? Math.round((usedUnits / limitUnits) * 100)),
++        });
++      } catch {
++        // bridge not running; leave previous reading
++      }
++    };
++
++    void read();
++    const timer = window.setInterval(() => void read(), POLL_MS);
++    return () => {
++      cancelled = true;
++      window.clearInterval(timer);
++    };
++  }, [enabled]);
++
++  return state;
++}
+\ No newline at end of file
 diff --git a/apps/web/src/providerInstances.ts b/apps/web/src/providerInstances.ts
 index dee7e78b..d41bcc75 100644
 --- a/apps/web/src/providerInstances.ts

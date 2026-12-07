@@ -15,6 +15,12 @@ import path from "node:path";
  * idempotent and the previous settings file is kept beside the new one.
  */
 
+const nodeMajor = Number(process.versions.node.split(".")[0]);
+if (!Number.isFinite(nodeMajor) || nodeMajor < 20) {
+  console.error(`Freebuff needs Node.js 20 or newer (found ${process.versions.node}). Install it from https://nodejs.org and re-run.`);
+  process.exit(1);
+}
+
 const sourceRoot = path.resolve(import.meta.dirname, "..");
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);

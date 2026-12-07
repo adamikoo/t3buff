@@ -430,6 +430,13 @@ internal static class Setup
                 if (autoSource != null) arguments.Append(" --patch-t3 ").Append(Quote(autoSource));
                 foreach (var argument in extra) arguments.Append(' ').Append(argument);
                 var code = RunNode(node, arguments.ToString(), line => Note(line));
+                if (code == 0 && action == "verify")
+                {
+                    Note("");
+                    Note("Running bridge doctor...");
+                    var doctorArgs = Quote(Path.Combine(bridge, "bin", "freebuff-acp.mjs")) + " --doctor";
+                    RunNode(node, doctorArgs, line => Note(line));
+                }
                 window.Invoke((MethodInvoker)delegate
                 {
                     StopSpinner();

@@ -27,9 +27,13 @@ const REFUSAL_PATTERN = /Not enough hours for ([^:\n]+): ([^\n]+)/iu;
 const FOOTER_PATTERN = /\u2022\s*(low|medium|high|max|none)\b/iu;
 
 export class FreebuffCliError extends Error {
-  constructor(message) {
+  constructor(message, { code = null, model = null, costHours = null, rows = null } = {}) {
     super(message);
     this.name = "FreebuffCliError";
+    this.code = code;
+    this.model = model;
+    this.costHours = costHours;
+    this.rows = rows;
   }
 }
 
@@ -77,6 +81,9 @@ export class FreebuffCli {
   #screen = createScreen();
   #exited = null;
   #chatDir = null;
+  #fileWatcher = null;
+  #fileChangeResolvers = [];
+  #pickerCache = new Map();
   #startedAt = 0;
   #hours = null;
   #log;
@@ -236,6 +243,35 @@ export class FreebuffCli {
       if (this.#chatDir === null) await sleep(150);
     }
     if (this.#chatDir === null) throw new FreebuffCliError("Freebuff CLI did not open a chat directory.");
+    this.#startFileWatcher();
+  }
+
+  #startFileWatcher() {
+    if (this.#fileWatcher || !this.#chatDir) return;
+    try {
+      this.#fileWatcher = fs.watch(this.#chatDir, (event, filename) => {
+        if (filename && filename !== "chat-messages.json") return;
+        const resolvers = this.#fileChangeResolvers.splice(0);
+        for (const resolve of resolvers) resolve();
+      });
+      this.#fileWatcher.on("error", () => { /* ignore */ });
+    } catch {
+      this.#fileWatcher = null;
+    }
+  }
+
+  #waitForFileChange(timeoutMs = POLL_MS) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      this.#fileChangeResolvers.push(finish);
+    });
   }
 
   async #messages() {
@@ -274,9 +310,11 @@ export class FreebuffCli {
         if ((await this.#messages()).length > baseline) return;
         const refusal = this.#screen.text().match(REFUSAL_PATTERN);
         if (refusal) {
+          const costMatch = refusal[2].match(/(\d+(?:\.\d+)?)/u);
           throw new FreebuffCliError(
             `Freebuff refused this turn: not enough hours for ${refusal[1].trim()} (${refusal[2].trim()}). ` +
               "Pick a cheaper model, or wait for the daily refill.",
+            { code: "insufficient_hours", model: refusal[1].trim(), costHours: costMatch ? Number(costMatch[1]) : null },
           );
         }
       }
@@ -306,7 +344,7 @@ export class FreebuffCli {
     try {
       while (Date.now() < deadline) {
         if (aborted) break;
-        await sleep(POLL_MS);
+        await Promise.race([sleep(POLL_MS), this.#waitForFileChange()]);
         if (this.#exited !== null) {
           if (!started) throw new FreebuffCliError("Freebuff CLI exited before answering.");
           break;
@@ -475,11 +513,13 @@ export class FreebuffCli {
   }
 
   async listRows(command = "/model") {
+    if (this.#pickerCache.has(command)) return this.#pickerCache.get(command);
     await this.ensureStarted();
     this.#write(`${command}\r`);
     await sleep(900);
     const rows = this.#pickerRows().map((row) => row.text);
     this.#write("\x1b");
+    this.#pickerCache.set(command, rows);
     return rows;
   }
 
@@ -493,6 +533,8 @@ export class FreebuffCli {
 
   async dispose() {
     this.#disposed = true;
+    try { this.#fileWatcher?.close(); } catch { /* ignore */ }
+    this.#fileWatcher = null;
     const child = this.#child;
     this.#child = null;
     if (!child || this.#exited !== null) return;

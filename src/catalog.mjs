@@ -129,15 +129,16 @@ export const DEFAULT_MODEL_ID = "deepseek-v4.1-flash";
 export const DEFAULT_MODE_ID = "balanced";
 
 /** ACP's session state shapes, built from the catalog above. */
-export function modelState(currentModelId = DEFAULT_MODEL_ID) {
-  const known = FREEBUFF_MODELS.some((model) => model.modelId === currentModelId);
+export function modelState(currentModelId = DEFAULT_MODEL_ID, models = FREEBUFF_MODELS) {
+  const list = Array.isArray(models) && models.length > 0 ? models : FREEBUFF_MODELS;
+  const known = list.some((model) => model.modelId === currentModelId);
   return {
-    availableModels: FREEBUFF_MODELS.map((model) => ({
+    availableModels: list.map((model) => ({
       modelId: model.modelId,
       name: model.name,
       description: model.description,
     })),
-    currentModelId: known ? currentModelId : DEFAULT_MODEL_ID,
+    currentModelId: known ? currentModelId : list[0].modelId,
   };
 }
 
@@ -153,8 +154,37 @@ export function modeState(currentModeId = DEFAULT_MODE_ID) {
   };
 }
 
-export function pickerLabelForModel(modelId) {
-  return FREEBUFF_MODELS.find((model) => model.modelId === modelId)?.picker ?? null;
+export function pickerLabelForModel(modelId, models = FREEBUFF_MODELS) {
+  const list = Array.isArray(models) && models.length > 0 ? models : FREEBUFF_MODELS;
+  return list.find((model) => model.modelId === modelId)?.picker ?? null;
+}
+
+/** Turn CLI `/model` picker rows into catalog entries. */
+export function parseModelRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const text = String(row ?? "").trim();
+    if (!text) continue;
+    // The row's first segment (before the first bullet) is the model name.
+    const label = text.split(/[•·]/u)[0].trim();
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-|-$/gu, "");
+    const rest = text.slice(label.length).trim();
+    out.push({
+      modelId: slug || label,
+      name: label,
+      picker: label,
+      description: rest ? rest.replace(/^[•·]\s*/u, "").trim() : "Freebuff model.",
+    });
+  }
+  return out;
+}
+
+export function slugifyModelLabel(label) {
+  return String(label).toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-|-$/gu, "");
 }
 
 export const REASONING_BY_MODE = {

@@ -16,17 +16,33 @@ import {
   modeState,
   modelState,
   pickerLabelForModel,
+  parseModelRows,
   REASONING_BY_MODE,
 } from "../src/catalog.mjs";
+import { loadCachedModels, saveCachedModels } from "../src/model-cache.mjs";
 import { readDailyHours, toQuotaResponse } from "../src/usage.mjs";
+import { createLogger } from "../src/log.mjs";
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 const args = process.argv.slice(2);
-const log = (message) => process.stderr.write(`[freebuff-acp] ${message}\n`);
+const logger = createLogger();
+const log = (message) => logger.info(message);
 const cacheFile = () => path.join(os.homedir(), ".t3", "freebuff-hours.json");
+const modelCacheFile = () => path.join(os.homedir(), ".t3", "freebuff-models.json");
+
+let activeModels = null;
+let modelsRefreshed = false;
+function getModels() {
+  return activeModels && activeModels.length > 0 ? activeModels : FREEBUFF_MODELS;
+}
+// Load any cached discovery synchronously-ish (top-level await).
+const cachedModelsAtBoot = await loadCachedModels();
+if (cachedModelsAtBoot) activeModels = cachedModelsAtBoot;
 
 /** The hours the CLI last reported, kept so a later read has a recent value. */
 let latestHours = null;
+/** The most recently created CLI session, used for background hours refresh. */
+let latestCli = null;
 
 async function rememberHours(hours) {
   latestHours = hours;
@@ -105,7 +121,13 @@ if (args.includes("--doctor")) {
 /** The hours T3 reads: served while the bridge runs, and by `--serve-usage`. */
 function startUsageServer(port = Number(process.env.FREEBUFF_ACP_USAGE_PORT ?? "8791")) {
   const server = http.createServer(async (request, response) => {
-    if (request.method !== "GET" || !/^\/(usage|api\/usage)$/u.test(request.url ?? "")) {
+    const url = request.url ?? "";
+    if (request.method === "GET" && /^\/health$/u.test(url)) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ ok: true, version: VERSION, cli: Boolean(latestCli), hours: latestHours }));
+      return;
+    }
+    if (request.method !== "GET" || !/^\/(usage|api\/usage)$/u.test(url)) {
       response.writeHead(404).end();
       return;
     }
@@ -141,20 +163,46 @@ if (args.includes("--serve-usage")) {
   function cliBackend() {
     const sessions = new Map();
     const applied = new Map();
+    const warmPool = new Map();
+    const warmup = async (cwd = process.cwd()) => {
+      if (warmPool.has(cwd)) return;
+      const cli = new FreebuffCli({ cwd, log, onHours: (hours) => void rememberHours(hours) });
+      try { await cli.ensureStarted(); warmPool.set(cwd, cli); log(`warmed up CLI for ${cwd}`); }
+      catch (error) { log(`warmup failed: ${error instanceof Error ? error.message : String(error)}`); try { await cli.dispose(); } catch { /* ignore */ } }
+    };
     return {
       catalog: {
-        models: modelState(DEFAULT_MODEL_ID),
+        models: modelState(DEFAULT_MODEL_ID, getModels()),
         modes: modeState(DEFAULT_MODE_ID),
       },
       async createSession({ cwd }) {
         const id = `${cwd}#${sessions.size + 1}`;
-        sessions.set(id, { cwd, cli: new FreebuffCli({ cwd, log, onHours: (hours) => void rememberHours(hours) }) });
+        const cli = warmPool.get(cwd) ?? new FreebuffCli({ cwd, log, onHours: (hours) => void rememberHours(hours) });
+        warmPool.delete(cwd);
+        sessions.set(id, { cwd, cli });
+        latestCli = cli;
         return id;
       },
       async prompt({ handle, text, modelId, modeId, signal, onText }) {
         const session = sessions.get(handle);
         if (!session) throw new FreebuffCliError(`Unknown Freebuff session ${handle}.`);
         await session.cli.ensureStarted();
+        // Discover the real model list from the CLI once per process and persist it.
+        if (!modelsRefreshed) {
+          try {
+            const rows = await session.cli.listRows("/model");
+            const discovered = parseModelRows(rows);
+            if (discovered.length > 0) {
+              activeModels = discovered;
+              await saveCachedModels(discovered);
+              backend.catalog.models = modelState(DEFAULT_MODEL_ID, discovered);
+              modelsRefreshed = true;
+              log(`discovered ${discovered.length} models from the CLI`);
+            }
+          } catch (error) {
+            log(`model discovery failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
         const selection = `${modelId ?? ""}|${modeId ?? ""}`;
         // The defaults are what the CLI already runs with; touching its pickers
         // for them would only add a way for the first prompt to go astray.
@@ -162,14 +210,18 @@ if (args.includes("--serve-usage")) {
         const wantsMode = modeId && modeId !== DEFAULT_MODE_ID;
         if (applied.get(handle) !== selection) {
           applied.set(handle, selection);
-          const label = wantsModel ? pickerLabelForModel(modelId) : null;
+          const label = wantsModel ? pickerLabelForModel(modelId, getModels()) : null;
           if (label) {
             const model = await session.cli.selectModel(label).catch((error) => ({ ok: false, reason: error.message }));
+            if (model.ok && !String(session.cli.footer ?? "").toLowerCase().includes(label.toLowerCase().split(" ")[0])) {
+              log(`model selection did not reflect in footer: ${session.cli.footer}`);
+            }
             if (!model.ok) {
               log(`could not select ${modelId}: ${model.reason ?? "unknown"} ${JSON.stringify(model.rows ?? [])}`);
               throw new FreebuffCliError(
                 `Freebuff did not switch to ${label}: ${model.reason ?? "unknown"}. ` +
                   `Offered: ${(model.rows ?? []).join(", ") || "(none)"}.`,
+                { code: "model_not_offered", model: label, rows: model.rows ?? [] },
               );
             }
           }
@@ -185,6 +237,7 @@ if (args.includes("--serve-usage")) {
         await Promise.all([...sessions.values()].map((session) => session.cli.dispose()));
         sessions.clear();
       },
+      warmup,
     };
   }
 
@@ -232,7 +285,7 @@ if (args.includes("--serve-usage")) {
   const backend = await chooseBackend().catch((error) => {
     log(error instanceof FreebuffUnavailableError ? error.message : String(error));
     return {
-      catalog: { models: modelState(DEFAULT_MODEL_ID), modes: modeState(DEFAULT_MODE_ID) },
+      catalog: { models: modelState(DEFAULT_MODEL_ID, getModels()), modes: modeState(DEFAULT_MODE_ID) },
       async createSession() {
         throw new FreebuffUnavailableError("Freebuff is not reachable.");
       },
@@ -242,9 +295,25 @@ if (args.includes("--serve-usage")) {
     };
   });
 
+  // Optional warmup: pay CLI startup cost up front.
+  if ((args.includes("--warmup") || process.env.FREEBUFF_ACP_WARMUP === "1") && typeof backend?.warmup === "function") {
+    void backend.warmup(process.cwd());
+  }
+
   // The usage row in T3 is read from a loopback source, so it is served for as
   // long as this provider session lives.
   startUsageServer();
+
+  // Keep the cached hours fresh between turns by re-reading the last CLI's
+  // footer every minute.
+  const hoursTimer = setInterval(() => {
+    try {
+      if (latestCli?.hours) void rememberHours(latestCli.hours);
+    } catch {
+      // ignore
+    }
+  }, 60_000);
+  hoursTimer.unref();
 
   const server = createAcpServer({ backend, version: VERSION, notify: write, log });
   const lines = readline.createInterface({ input: process.stdin });
