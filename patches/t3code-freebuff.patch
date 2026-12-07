@@ -1,0 +1,328 @@
+diff --git a/apps/web/src/components/chat/ProviderInstanceIcon.tsx b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
+index c7cbeeb5..0e7d7f62 100644
+--- a/apps/web/src/components/chat/ProviderInstanceIcon.tsx
++++ b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
+@@ -135,6 +135,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
+           className={cn("size-5 rounded-none bg-transparent", iconClassName)}
+           fallbackClassName="size-full"
+           icon={acpRegistryIconUrl}
++          agentId={props.acpRegistryAgentId}
+         />
+       ) : isCustomEndpoint ? (
+         // The tile is a size container: below ~18px it keeps one letter and drops the mark.
+diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+index aae3598f..b105bf74 100644
+--- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+@@ -10,6 +10,7 @@ import {
+ import {
+   type LimitPace,
+   type LimitPoolWindow,
++  hoursLeftOf,
+   paceOf,
+   paceRemainingPercent,
+   remainingPercent,
+@@ -255,6 +256,7 @@ function LimitRow({
+   const m = useMessages();
+   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+   const left = remainingPercent(window);
++  const hoursLeft = hoursLeftOf(window);
+   const pace = paceOf(window, now);
+   const timeLeft = paceRemainingPercent(window, now);
+   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+@@ -273,14 +275,16 @@ function LimitRow({
+       fill={left}
+       tone={limitTone(left)}
+       tick={timeLeft}
+-      value={`${left}%`}
+-      ariaValue={gt`${{ left }}% left`}
++      value={hoursLeft ?? `${left}%`}
++      ariaValue={hoursLeft !== null ? gt`${{ left: hoursLeft }} left` : gt`${{ left }}% left`}
+       description={details}
+       opensUsage
+       tooltip={
+         <>
+           <span className="text-foreground">
+-            {gt`${{ label: window.label }}: ${{ left }}% left`}
++            {hoursLeft !== null
++              ? gt`${{ label: window.label }}: ${{ left: hoursLeft }} left`
++              : gt`${{ label: window.label }}: ${{ left }}% left`}
+           </span>
+           {details.map((detail) => (
+             <span key={detail} className="text-muted-foreground">
+diff --git a/apps/web/src/components/settings/AcpRegistryIcon.tsx b/apps/web/src/components/settings/AcpRegistryIcon.tsx
+index f242205f..f69b1f27 100644
+--- a/apps/web/src/components/settings/AcpRegistryIcon.tsx
++++ b/apps/web/src/components/settings/AcpRegistryIcon.tsx
+@@ -14,6 +14,18 @@ const ACP_REGISTRY_ICON_CACHE = "t3-acp-registry-icons-v1";
+ const MAX_ICON_BYTES = 512 * 1_024;
+ const inFlightIcons = new Map<string, Promise<Blob>>();
+ 
++/**
++ * Agent ids with a logo shipped in the app rather than on the registry CDN.
++ * `public/freebuff-logo.png` is the real mark, so it is drawn as it is: the
++ * mask-recolor filter every other icon gets would flatten it to one color.
++ */
++const BUNDLED_AGENT_LOGOS: Readonly<Record<string, string>> = { freebuff: "/freebuff-logo.png" };
++
++export function bundledAgentLogo(agentId: string | null | undefined): string | null {
++  const normalized = agentId?.trim().toLowerCase();
++  return normalized ? (BUNDLED_AGENT_LOGOS[normalized] ?? null) : null;
++}
++
+ export { officialAcpRegistryIconUrlForAgentId, resolveOfficialAcpRegistryIconUrl };
+ 
+ async function checkedIconBlob(response: Response): Promise<Blob> {
+@@ -98,14 +110,17 @@ const NO_ICON_SOURCE_ATOM = Atom.make(AsyncResult.initial<string>());
+ 
+ export function AcpRegistryAgentIcon({
+   icon,
++  agentId,
+   className,
+   fallbackClassName,
+ }: {
+   readonly icon: string | null;
++  readonly agentId?: string | null | undefined;
+   readonly className?: string;
+   readonly fallbackClassName?: string;
+ }) {
+   const colorFilterId = useId();
++  const bundledLogo = bundledAgentLogo(agentId);
+   const iconUrl = resolveOfficialAcpRegistryIconUrl(icon);
+   // Render only after the load pipeline resolves, so the fallback icon does
+   // not flash a broken image.
+@@ -119,6 +134,26 @@ export function AcpRegistryAgentIcon({
+   } | null>(null);
+   const status = source !== null && image?.source === source ? image.status : "loading";
+ 
++  if (bundledLogo !== null) {
++    return (
++      <span
++        aria-hidden
++        className={cn(
++          "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground",
++          className,
++        )}
++      >
++        <img
++          alt=""
++          className="size-full object-contain"
++          decoding="async"
++          draggable={false}
++          src={bundledLogo}
++        />
++      </span>
++    );
++  }
++
+   return (
+     <span
+       aria-hidden
+diff --git a/apps/web/src/components/settings/ProviderInstanceCard.tsx b/apps/web/src/components/settings/ProviderInstanceCard.tsx
+index c1c3c02a..8dddaccf 100644
+--- a/apps/web/src/components/settings/ProviderInstanceCard.tsx
++++ b/apps/web/src/components/settings/ProviderInstanceCard.tsx
+@@ -1052,11 +1052,7 @@ export function ProviderInstanceCard({
+       driverKind={driverKind ?? instance.driver}
+       displayName={displayName}
+       accentColor={accentColor}
+-      acpRegistryAgentId={
+-        readConfigString(instance.config, "source") === "local"
+-          ? undefined
+-          : (readConfigString(instance.config, "agentId") ?? undefined)
+-      }
++      acpRegistryAgentId={readConfigString(instance.config, "agentId") ?? undefined}
+       acpRegistryIconUrl={
+         readConfigString(instance.config, "source") === "local"
+           ? undefined
+diff --git a/apps/web/src/components/usage/UsageLimits.tsx b/apps/web/src/components/usage/UsageLimits.tsx
+index 7153983d..ac75e9db 100644
+--- a/apps/web/src/components/usage/UsageLimits.tsx
++++ b/apps/web/src/components/usage/UsageLimits.tsx
+@@ -13,6 +13,7 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
+ import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+ import {
+   type LimitPace,
++  hoursLeftOf,
+   paceOf,
+   paceRemainingPercent,
+   remainingPercent,
+@@ -140,14 +141,19 @@ function WindowBar({
+     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
+     : null;
+   const label = window.label;
++  const hoursLeft = hoursLeftOf(window);
+   const summary =
+-    timeLeft === null
++    hoursLeft !== null
+       ? resetsIn
+-        ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
+-        : gt`${{ label }}: ${{ remaining }}% left`
+-      : resetsIn
+-        ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
+-        : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
++        ? gt`${{ label }}: ${{ left: hoursLeft }} left, ${{ resetsIn }}`
++        : gt`${{ label }}: ${{ left: hoursLeft }} left`
++      : timeLeft === null
++        ? resetsIn
++          ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
++          : gt`${{ label }}: ${{ remaining }}% left`
++        : resetsIn
++          ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
++          : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
+ 
+   return (
+     <SharedTooltipTrigger
+@@ -164,9 +170,11 @@ function WindowBar({
+         <>
+           <div className="flex flex-col gap-0.5">
+             <span className="text-foreground">
+-              {timeLeft !== null
+-                ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
+-                : gt`${{ remaining }}% left`}
++              {hoursLeft !== null
++                ? gt`${{ left: hoursLeft }} left`
++                : timeLeft !== null
++                  ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
++                  : gt`${{ remaining }}% left`}
+             </span>
+             {timeLeft !== null ? (
+               <span className="text-muted-foreground">
+@@ -232,12 +240,15 @@ export function LimitWindows({
+       {windows.map((window) => {
+         const pace = paceOf(window, now);
+         const resetsIn = formatResetsIn(window, now, m);
++        const hoursLeft = hoursLeftOf(window);
+         return (
+           <Fragment key={window.id}>
+             <span className="flex min-w-0 items-center gap-2 text-xs">
+               <span className="truncate text-muted-foreground">{window.label}</span>
+               <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums">
+-                {gt`${{ remaining: remainingPercent(window) }}% left`}
++                {hoursLeft !== null
++                  ? gt`${{ left: hoursLeft }} left`
++                  : gt`${{ remaining: remainingPercent(window) }}% left`}
+               </span>
+             </span>
+             <WindowBar color={color} window={window} now={now} />
+diff --git a/apps/web/src/components/usage/UsageLimitsPooled.tsx b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+index 7d144743..2e27d16b 100644
+--- a/apps/web/src/components/usage/UsageLimitsPooled.tsx
++++ b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+@@ -9,6 +9,7 @@ import {
+   type LimitPoolMember,
+   type LimitPoolWindow,
+   paceRemainingPercent,
++  hoursLeftOf,
+   remainingPercent,
+   type ResetCreditChoice,
+ } from "@t3tools/shared/usageLimits";
+@@ -741,7 +742,9 @@ export function UsageLimitsPooled({
+                   >
+                     <span>{window.label}</span>
+                     <span>
+-                      {gt`${{ remaining: remainingPercent(window) }}% left`}
++                      {hoursLeftOf(window) !== null
++                        ? gt`${{ left: hoursLeftOf(window) }} left`
++                        : gt`${{ remaining: remainingPercent(window) }}% left`}
+                       {reset ? ` · ${reset}` : ""}
+                     </span>
+                   </div>
+diff --git a/apps/web/src/providerInstances.ts b/apps/web/src/providerInstances.ts
+index dee7e78b..d41bcc75 100644
+--- a/apps/web/src/providerInstances.ts
++++ b/apps/web/src/providerInstances.ts
+@@ -170,10 +170,18 @@ function applyProviderInstanceBranding(
+     explicitInstance.config !== null && typeof explicitInstance.config === "object"
+       ? (explicitInstance.config as Readonly<Record<string, unknown>>)
+       : null;
++  // A local command keeps its agent id: it names the bundled logo an agent such as Freebuff
++  // ships with, and no registry icon is fetched for it.
++  const agentId = config?.agentId;
+   if (config?.source === "local") {
+-    return { ...entry, acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
++    return {
++      ...entry,
++      ...(typeof agentId === "string" && agentId.trim()
++        ? { acpRegistryAgentId: agentId.trim() }
++        : { acpRegistryAgentId: undefined }),
++      acpRegistryIconUrl: undefined,
++    };
+   }
+-  const agentId = config?.agentId;
+   const iconUrl = config?.registryIconUrl;
+   return {
+     ...entry,
+diff --git a/packages/contracts/src/providerUsageLimits.ts b/packages/contracts/src/providerUsageLimits.ts
+index bf31e218..63f648d8 100644
+--- a/packages/contracts/src/providerUsageLimits.ts
++++ b/packages/contracts/src/providerUsageLimits.ts
+@@ -18,6 +18,17 @@ export const ServerProviderUsageWindow = Schema.Struct({
+   modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+   providerIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+   usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
++  /**
++   * The unit `usedUnits` and `limitUnits` are measured in, for providers that
++   * grant an amount rather than a share. Freebuff grants a daily allowance in
++   * hours and its own clients show hours left rather than a percentage, so a
++   * window that omits this keeps reading as percent everywhere.
++   */
++  unit: Schema.optional(Schema.Literals(["hours"])),
++  /** Amount consumed, in `unit`. `usedPercent` must agree with it. */
++  usedUnits: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
++  /** Amount granted, in `unit`. */
++  limitUnits: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+   resetsAt: Schema.optional(IsoDateTime),
+   windowDurationMins: Schema.optional(NonNegativeInt),
+ });
+@@ -96,6 +107,9 @@ export const HttpQuotaAccount = Schema.Struct({
+       kind: ServerProviderUsageWindow.fields.kind,
+       label: ServerProviderUsageWindow.fields.label,
+       usedPercent: ServerProviderUsageWindow.fields.usedPercent,
++      unit: ServerProviderUsageWindow.fields.unit,
++      usedUnits: ServerProviderUsageWindow.fields.usedUnits,
++      limitUnits: ServerProviderUsageWindow.fields.limitUnits,
+       resetsAt: ServerProviderUsageWindow.fields.resetsAt,
+     }),
+   ),
+diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
+index 3bf6c63b..03b9517c 100644
+--- a/packages/shared/src/usageLimits.ts
++++ b/packages/shared/src/usageLimits.ts
+@@ -855,6 +855,36 @@ export function remainingPercent(window: ServerProviderUsageWindow): number {
+   return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
+ }
+ 
++/**
++ * A provider that grants an amount instead of a share (Freebuff's daily hours)
++ * is drawn in that amount: its own clients show time left, not a percentage, so
++ * a window carrying `unit: "hours"` must not be reduced to one.
++ */
++function windowUnits(window: ServerProviderUsageWindow) {
++  if (window.unit !== "hours") return null;
++  const { usedUnits, limitUnits } = window;
++  if (usedUnits === undefined || limitUnits === undefined) return null;
++  return { used: usedUnits, limit: limitUnits };
++}
++
++/** Hours and minutes rounded down to the minute, as `H:MM`; never overstates the balance. */
++export function formatHoursClock(hours: number): string {
++  const totalMinutes = Math.max(0, Math.floor(hours * 60));
++  return `${Math.floor(totalMinutes / 60)}:${String(totalMinutes % 60).padStart(2, "0")}`;
++}
++
++/** What is left in an hours window as `H:MM`, or null when the window is a share of a quota. */
++export function hoursLeftOf(window: ServerProviderUsageWindow): string | null {
++  const units = windowUnits(window);
++  return units === null ? null : formatHoursClock(Math.max(0, units.limit - units.used));
++}
++
++/** The window's grant as `H:MM`, for copy that names the allowance beside what is left. */
++export function hoursLimitOf(window: ServerProviderUsageWindow): string | null {
++  const units = windowUnits(window);
++  return units === null ? null : formatHoursClock(units.limit);
++}
++
+ function resetMillis(window: ServerProviderUsageWindow): number | null {
+   if (window.resetsAt === undefined) return null;
+   const at = Date.parse(window.resetsAt);

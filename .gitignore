@@ -1,0 +1,8 @@
+# intermediate build output (payload zip assembled by installer/build.sh)
+build/
+
+# debug screenshots
+screenshot-*.png
+
+# node (none currently, but future-proof)
+node_modules/
