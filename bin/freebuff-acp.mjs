@@ -23,7 +23,7 @@ import { loadCachedModels, saveCachedModels } from "../src/model-cache.mjs";
 import { readDailyHours, toQuotaResponse } from "../src/usage.mjs";
 import { createLogger } from "../src/log.mjs";
 
-const VERSION = "0.3.1";
+const VERSION = "0.3.2";
 const args = process.argv.slice(2);
 const logger = createLogger();
 const log = (message) => logger.info(message);
@@ -211,6 +211,12 @@ if (args.includes("--serve-usage")) {
         if (applied.get(handle) !== selection) {
           applied.set(handle, selection);
           const label = wantsModel ? pickerLabelForModel(modelId, getModels()) : null;
+          if (wantsModel && !label) {
+            throw new FreebuffCliError(
+              `Freebuff does not offer "${modelId}" on this CLI build. Pick one of: ${getModels().map((m) => m.name ?? m.modelId).join(", ")}.`,
+              { code: "model_not_offered", model: modelId, rows: getModels().map((m) => m.name ?? m.modelId) },
+            );
+          }
           if (label) {
             const model = await session.cli.selectModel(label).catch((error) => ({ ok: false, reason: error.message }));
             if (model.ok && !String(session.cli.footer ?? "").toLowerCase().includes(label.toLowerCase().split(" ")[0])) {

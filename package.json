@@ -1,6 +1,6 @@
 {
   "name": "freebuff-acp",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "private": true,
   "description": "Agent Client Protocol bridge that lets T3 Code drive Freebuff through its local Desktop API.",
   "type": "module",
