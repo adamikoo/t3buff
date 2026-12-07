@@ -133,6 +133,18 @@ index aae3598f..b105bf74 100644
            </span>
            {details.map((detail) => (
              <span key={detail} className="text-muted-foreground">
+diff --git a/apps/web/src/components/onboarding/WelcomeAgentSetup.tsx b/apps/web/src/components/onboarding/WelcomeAgentSetup.tsx
+index cad6968d..50f8346b 100644
+--- a/apps/web/src/components/onboarding/WelcomeAgentSetup.tsx
++++ b/apps/web/src/components/onboarding/WelcomeAgentSetup.tsx
+@@ -104,6 +104,7 @@ export function AgentRowLayout({
+         <ProviderInstanceIcon
+           driverKind={provider.driver}
+           displayName={name}
++          acpRegistryAgentId={provider.instanceId}
+           iconClassName={compact ? "size-4" : "size-[18px]"}
+         />
+       </RowIcon>
 diff --git a/apps/web/src/components/settings/AcpRegistryIcon.tsx b/apps/web/src/components/settings/AcpRegistryIcon.tsx
 index f242205f..f69b1f27 100644
 --- a/apps/web/src/components/settings/AcpRegistryIcon.tsx
