@@ -215,12 +215,14 @@ if (args.includes("--serve-usage")) {
         const wantsMode = modeId && modeId !== DEFAULT_MODE_ID;
         if (applied.get(handle) !== selection) {
           applied.set(handle, selection);
-          const label = wantsModel ? pickerLabelForModel(modelId, getModels()) : null;
+          let label = wantsModel ? pickerLabelForModel(modelId, getModels()) : null;
           if (wantsModel && !label) {
             // A stale thread may still reference a model this CLI build does
-            // not offer (e.g. "beam-1.0"). Fall back to the default instead of
-            // erroring out; the default is always offered.
+            // not offer (e.g. "beam-1.0", "claude-haiku-5.5"). Fall back to
+            // the default model and actually select it, so the CLI does not
+            // silently run its previous (possibly paid) model.
             log(`model "${modelId}" is not offered by this CLI build; falling back to the default`);
+            label = pickerLabelForModel(DEFAULT_MODEL_ID, getModels());
           }
           if (label) {
             const model = await session.cli.selectModel(label).catch((error) => ({ ok: false, reason: error.message }));
