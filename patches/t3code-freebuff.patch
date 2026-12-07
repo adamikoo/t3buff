@@ -1,3 +1,90 @@
+diff --git a/apps/web/public/freebuff-logo.png b/apps/web/public/freebuff-logo.png
+new file mode 100644
+index 00000000..f4779cb4
+Binary files /dev/null and b/apps/web/public/freebuff-logo.png differ
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index a568a6fd..49966f67 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -389,6 +389,7 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
+ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
+ import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
+ import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
++import { useFreebuffHoursBannerItem } from "./chat/FreebuffHoursBanner";
+ import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
+ import { ComposerSurface } from "./chat/ComposerSurface";
+ import { resolveThreadSyncPhase } from "../threadSync";
+@@ -3005,6 +3006,10 @@ export default function ChatView(props: ChatViewProps) {
+     );
+     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
+     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
++    const freebuffHoursItem = useFreebuffHoursBannerItem(
++      activeProviderInstanceId !== null && String(activeProviderInstanceId).toLowerCase().includes("freebuff"),
++    );
++    const freebuffHoursItems = freebuffHoursItem === null ? [] : [freebuffHoursItem];
+     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
+     // An approval's feedback goes to that approval; the armed session waits for the next message.
+     const freshSessionItems =
+@@ -3026,6 +3031,7 @@ export default function ChatView(props: ChatViewProps) {
+         ...limitRecoveryItems,
+         ...extensionStatusItems,
+         ...usageLimitsItems,
++        ...freebuffHoursItems,
+         ...projectCloneItems,
+         ...freshSessionItems,
+         ...heldSendItems,
+@@ -3038,12 +3044,13 @@ export default function ChatView(props: ChatViewProps) {
+       ...fallbackItems,
+       ...limitRecoveryItems,
+       ...extensionStatusItems,
+-      ...usageLimitsItems,
+-      ...projectCloneItems,
+-      ...freshSessionItems,
+-      ...heldSendItems,
+-      ...systemComposerBannerItems,
+-      ...handoffItems,
++              ...usageLimitsItems,
++        ...freebuffHoursItems,
++        ...projectCloneItems,
++        ...freshSessionItems,
++        ...heldSendItems,
++        ...systemComposerBannerItems,
++        ...handoffItems,
+       branchMismatchBannerItem(
+         {
+           mismatchKey: activeBranchMismatchKey,
+diff --git a/apps/web/src/components/chat/FreebuffHoursBanner.tsx b/apps/web/src/components/chat/FreebuffHoursBanner.tsx
+new file mode 100644
+index 00000000..b957a2f8
+--- /dev/null
++++ b/apps/web/src/components/chat/FreebuffHoursBanner.tsx
+@@ -0,0 +1,25 @@
++import { GaugeIcon } from "lucide-react";
++import { msg, useMessages } from "gt-react";
++
++import { useFreebuffHours } from "../../hooks/useFreebuffHours";
++import type { ComposerBannerStackItem } from "./ComposerBannerStack";
++
++export function useFreebuffHoursBannerItem(
++  enabled: boolean,
++): ComposerBannerStackItem | null {
++  const messages = useMessages();
++  const hours = useFreebuffHours(enabled);
++  if (!enabled || !hours) return null;
++  const left = hours.remainingHours;
++  const total = hours.limitUnits;
++  const low = left < Math.max(1, total * 0.1);
++  return {
++    id: "freebuff-hours",
++    variant: low ? "warning" : "info",
++    icon: <GaugeIcon />,
++    title: messages(msg("Freebuff hours")),
++    description: messages(msg`${{ left: left.toFixed(2) }} of ${{ total: total.toFixed(2) }} left`),
++    dismissLabel: messages(msg("Dismiss Freebuff hours")),
++    onDismiss: () => {},
++  };
++}
+\ No newline at end of file
 diff --git a/apps/web/src/components/chat/ProviderInstanceIcon.tsx b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
 index c7cbeeb5..0e7d7f62 100644
 --- a/apps/web/src/components/chat/ProviderInstanceIcon.tsx
@@ -118,6 +205,93 @@ index f242205f..f69b1f27 100644
    return (
      <span
        aria-hidden
+diff --git a/apps/web/src/components/settings/BridgeHealthIndicator.tsx b/apps/web/src/components/settings/BridgeHealthIndicator.tsx
+new file mode 100644
+index 00000000..79239272
+--- /dev/null
++++ b/apps/web/src/components/settings/BridgeHealthIndicator.tsx
+@@ -0,0 +1,60 @@
++import { useEffect, useState } from "react";
++import { SettingsSection } from "./settingsLayout";
++import { msg, useGT } from "gt-react";
++
++interface Health {
++  readonly ok: boolean;
++  readonly version?: string;
++  readonly cli?: boolean;
++  readonly hours?: { remaining?: number; limit?: number } | null;
++}
++
++export function BridgeHealthIndicator() {
++  const gt = useGT();
++  const [health, setHealth] = useState<Health | null>(null);
++  const [error, setError] = useState<string | null>(null);
++
++  useEffect(() => {
++    let cancelled = false;
++    const read = async () => {
++      try {
++        const response = await fetch("http://127.0.0.1:8791/health", { cache: "no-store" });
++        if (!response.ok) throw new Error(`HTTP ${response.status}`);
++        const json = (await response.json()) as Health;
++        if (cancelled) return;
++        setHealth(json);
++        setError(null);
++      } catch (err) {
++        if (cancelled) return;
++        setHealth(null);
++        setError(err instanceof Error ? err.message : String(err));
++      }
++    };
++    void read();
++    const timer = window.setInterval(() => void read(), 15_000);
++    return () => {
++      cancelled = true;
++      window.clearInterval(timer);
++    };
++  }, []);
++
++  return (
++    <SettingsSection title={gt`Freebuff bridge`}>
++      <div className="px-4 py-3 text-sm">
++        {error ? (
++          <span className="text-destructive">
++            {gt`Bridge not reachable (${error}). Start T3 with the Freebuff provider selected.`}
++          </span>
++        ) : health ? (
++          <span className="text-foreground">
++            {gt`Bridge v${health.version ?? "?"} — ${health.cli ? "CLI ready" : "CLI idle"}${
++              health.hours ? `, ${health.hours.remaining ?? "?"}/${health.hours.limit ?? "?"} hours` : ""
++            }`}
++          </span>
++        ) : (
++          <span className="text-muted-foreground">{gt`Checking…`}</span>
++        )}
++      </div>
++    </SettingsSection>
++  );
++}
+\ No newline at end of file
+diff --git a/apps/web/src/components/settings/DiagnosticsSettings.tsx b/apps/web/src/components/settings/DiagnosticsSettings.tsx
+index e51c98fe..17e5825b 100644
+--- a/apps/web/src/components/settings/DiagnosticsSettings.tsx
++++ b/apps/web/src/components/settings/DiagnosticsSettings.tsx
+@@ -49,6 +49,7 @@ import {
+ } from "./DiagnosticsSettings.logic";
+ import { ExpandableText } from "./ExpandableText";
+ import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
++import { BridgeHealthIndicator } from "./BridgeHealthIndicator";
+ import { formatCpuTime, formatHistoryWindowLabel } from "./ResourceTelemetryDiagnostics.logic";
+ import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
+ import { useAtomCommand } from "../../state/use-atom-command";
+@@ -963,6 +964,7 @@ function DiagnosticsSettingsBody() {
+ 
+   return (
+     <SettingsPageContainer width="expanded" className="gap-10">
++      <BridgeHealthIndicator />
+       <ResourceTelemetryDiagnostics environmentId={environmentId} />
+ 
+       <SettingsSection
 diff --git a/apps/web/src/components/settings/ProviderInstanceCard.tsx b/apps/web/src/components/settings/ProviderInstanceCard.tsx
 index c1c3c02a..8dddaccf 100644
 --- a/apps/web/src/components/settings/ProviderInstanceCard.tsx
