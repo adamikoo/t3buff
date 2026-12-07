@@ -181,6 +181,24 @@ if (args.includes("--serve-usage")) {
         warmPool.delete(cwd);
         sessions.set(id, { cwd, cli });
         latestCli = cli;
+        // Discover the real model list up front so T3's picker reflects what
+        // this account can actually use (free vs paid models depend on hours).
+        if (!modelsRefreshed) {
+          try {
+            await cli.ensureStarted();
+            const rows = await cli.listRows("/model");
+            const discovered = parseModelRows(rows);
+            if (discovered.length > 0) {
+              activeModels = discovered;
+              await saveCachedModels(discovered);
+              backend.catalog.models = modelState(DEFAULT_MODEL_ID, discovered);
+              modelsRefreshed = true;
+              log(`discovered ${discovered.length} models from the CLI at session/new`);
+            }
+          } catch (error) {
+            log(`model discovery at session/new failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
         return id;
       },
       async prompt({ handle, text, modelId, modeId, signal, onText }) {
