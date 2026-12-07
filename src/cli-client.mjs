@@ -449,7 +449,8 @@ export class FreebuffCli {
       await sleep(1_500);
       return { ok: true, row: rows[target].text };
     }
-    // Single-candidate pickers (real CLI): navigate until the preview matches.
+    // The target is not in the first visible page (or the picker is a
+    // single-candidate one): scroll through it to find the preview match.
     if (rows.length === 0 && !/\u203a/u.test(this.#screen.text())) {
       this.#write("\x1b");
       return { ok: false, reason: `${command} did not open a list.` };
@@ -466,7 +467,22 @@ export class FreebuffCli {
       await sleep(1_500);
       return { ok: true, row: first };
     }
-    let current = first;
+    // The picker may open mid-list; scroll up to the top first so a target
+    // above the current row is not missed.
+    let top = first;
+    for (let step = 0; step < 60; step += 1) {
+      this.#write("\x1b[A");
+      await sleep(250);
+      const prev = this.#pickerCandidate();
+      if (prev === null || prev === top) break;
+      top = prev;
+      if (matches(prev)) {
+        this.#write("\r");
+        await sleep(1_500);
+        return { ok: true, row: prev };
+      }
+    }
+    let current = top;
     for (let step = 0; step < 60; step += 1) {
       this.#write("\x1b[B");
       await sleep(250);
@@ -521,6 +537,45 @@ export class FreebuffCli {
     this.#write("\x1b");
     this.#pickerCache.set(command, rows);
     return rows;
+  }
+
+  /** Scroll through a (possibly long) picker and collect every visible row. */
+  async listAllRows(command = "/model") {
+    await this.ensureStarted();
+    await this.ensureComposer();
+    this.#pickerCache.delete(command);
+    this.#write(`${command}\r`);
+    const opened = Date.now() + 4_000;
+    while (Date.now() < opened && this.#pickerRows().length === 0 && !/\u203a/u.test(this.#screen.text())) {
+      await sleep(120);
+    }
+    const collected = new Map();
+    const snap = () => {
+      for (const row of this.#pickerRows()) {
+        if (row.text && !collected.has(row.text)) collected.set(row.text, row.text);
+      }
+    };
+    snap();
+    let cur = this.#pickerCandidate();
+    for (let i = 0; i < 60; i += 1) {
+      this.#write("\x1b[A");
+      await sleep(250);
+      const next = this.#pickerCandidate();
+      snap();
+      if (next === null || next === cur) break;
+      cur = next;
+    }
+    for (let i = 0; i < 80; i += 1) {
+      this.#write("\x1b[B");
+      await sleep(250);
+      const next = this.#pickerCandidate();
+      snap();
+      if (next === null || next === cur) break;
+      cur = next;
+    }
+    this.#write("\x1b");
+    await sleep(300);
+    return [...collected.values()];
   }
 
   async selectModel(label) {
