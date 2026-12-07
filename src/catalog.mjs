@@ -29,26 +29,26 @@ export const FREEBUFF_MODES = [
 /** `picker` is the label the CLI draws; `modelId` is what T3 stores. */
 export const FREEBUFF_MODELS = [
   {
-    modelId: "deepseek-v4-1-flash-10-17",
-    name: "DeepSeek V4.1 Flash 10/17",
-    picker: "DeepSeek V4.1 Flash 10/17",
-    description: "low · Smart & Fast · Images",
+    modelId: "deepseek-v4-1-flash-efficient",
+    name: "DeepSeek V4.1 Flash Efficient",
+    picker: "DeepSeek V4.1 Flash Efficient",
+    description: "low · Cheapest · Images",
   },
   {
-    modelId: "muse-spark-1-3",
-    name: "Muse Spark 1.3",
-    picker: "Muse Spark 1.3",
-    description: "high · Falls back when busy",
+    modelId: "beam-1-0",
+    name: "Beam 1.0",
+    picker: "Beam 1.0",
+    description: "high · Reflection · coding",
   },
   {
-    modelId: "glm-5-3-flash",
-    name: "GLM 5.3 Flash",
-    picker: "GLM 5.3 Flash",
-    description: "high · Deep reasoning · Images",
+    modelId: "nemotron-3-5-lightning",
+    name: "Nemotron 3.5 Lightning",
+    picker: "Nemotron 3.5 Lightning",
+    description: "high · Fast",
   },
 ];
 
-export const DEFAULT_MODEL_ID = "deepseek-v4-1-flash-10-17";
+export const DEFAULT_MODEL_ID = "deepseek-v4-1-flash-efficient";
 
 export const DEFAULT_MODE_ID = "balanced";
 

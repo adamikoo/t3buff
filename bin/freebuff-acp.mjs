@@ -211,7 +211,10 @@ if (args.includes("--serve-usage")) {
         const selection = `${modelId ?? ""}|${modeId ?? ""}`;
         // The defaults are what the CLI already runs with; touching its pickers
         // for them would only add a way for the first prompt to go astray.
-        const wantsModel = modelId && modelId !== DEFAULT_MODEL_ID;
+        // Always drive the CLI's /model picker for any requested model: the
+        // CLI's own default varies by project directory (sometimes Claude
+        // Haiku), so "default" must not be treated as "do nothing".
+        const wantsModel = !!modelId;
         const wantsMode = modeId && modeId !== DEFAULT_MODE_ID;
         if (applied.get(handle) !== selection) {
           applied.set(handle, selection);
@@ -226,6 +229,7 @@ if (args.includes("--serve-usage")) {
           }
           if (label) {
             const model = await session.cli.selectModel(label).catch((error) => ({ ok: false, reason: error.message }));
+            log(`selectModel(${label}) -> ok=${model.ok} reason=${model.reason ?? ""} footer="${session.cli.footer ?? ""}"`);
             if (model.ok && !String(session.cli.footer ?? "").toLowerCase().includes(label.toLowerCase().split(" ")[0])) {
               log(`model selection did not reflect in footer: ${session.cli.footer}`);
             }

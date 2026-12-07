@@ -183,6 +183,21 @@ export class FreebuffCli {
     this.#screen = createScreen();
     this.#exited = null;
     this.#chatDir = null;
+    // Ensure the CLI starts on a free model, not its paid default (Claude Haiku).
+    try {
+      const settingsPath = path.join(this.#env.HOME || this.#env.USERPROFILE || os.homedir(), ".config", "manicode", "settings.json");
+      const raw = await fs.readFile(settingsPath, "utf8").catch(() => null);
+      if (raw) {
+        const settings = JSON.parse(raw);
+        if (settings.freebuffModel !== "deepseek/deepseek-v4-flash") {
+          settings.freebuffModel = "deepseek/deepseek-v4-flash";
+          await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2));
+          this.#log("set default model to DeepSeek in settings.json");
+        }
+      }
+    } catch (error) {
+      this.#log(`could not update settings.json: ${error instanceof Error ? error.message : String(error)}`);
+    }
     const chatsRoot = path.join(configDirFor(this.#env), "projects", path.basename(this.#cwd), "chats");
     const before = new Set(await fs.readdir(chatsRoot).catch(() => []));
     this.#startedAt = Date.now();
@@ -420,6 +435,16 @@ export class FreebuffCli {
   async #selectFromPicker(command, label) {
     await this.ensureStarted();
     await this.ensureComposer();
+    // Try the direct form first: some CLI builds accept "/model <name>".
+    this.#write(`${command} ${label}\r`);
+    await sleep(2_000);
+    const directFooter = this.footer;
+    if (directFooter && directFooter.toLowerCase().includes(label.toLowerCase().split(" ")[0])) {
+      return { ok: true, row: label };
+    }
+    // Fall back to the picker form.
+    this.#write("\x1b");
+    await sleep(300);
     this.#write(`${command}\r`);
     const opened = Date.now() + 4_000;
     while (Date.now() < opened && this.#pickerRows().length === 0 && !/\u203a/u.test(this.#screen.text())) {
@@ -447,7 +472,7 @@ export class FreebuffCli {
       }
       await sleep(300);
       this.#write("\r");
-      await sleep(1_500);
+      await sleep(2_000);
       return { ok: true, row: rows[target].text };
     }
     // The target is not in the first visible page (or the picker is a
@@ -469,11 +494,16 @@ export class FreebuffCli {
       return { ok: true, row: first };
     }
     // The picker may open mid-list; scroll up to the top first so a target
-    // above the current row is not missed.
+    // above the current row is not missed. Collect every visible row along the
+    // way so a non-adjacent target can still be reached by index.
+    const collected = new Map();
+    const snap = () => { for (const r of this.#pickerRows()) if (r.text && !collected.has(r.text)) collected.set(r.text, r.text); };
+    snap();
     let top = first;
     for (let step = 0; step < 60; step += 1) {
       this.#write("\x1b[A");
       await sleep(250);
+      snap();
       const prev = this.#pickerCandidate();
       if (prev === null || prev === top) break;
       top = prev;
@@ -484,18 +514,42 @@ export class FreebuffCli {
       }
     }
     let current = top;
-    for (let step = 0; step < 60; step += 1) {
+    for (let step = 0; step < 80; step += 1) {
       this.#write("\x1b[B");
       await sleep(250);
+      snap();
       const next = this.#pickerCandidate();
       if (next === null) break;
-      if (next === current && step > 0) break;
+      if (next === current && step > 0 && collected.size === this.#pickerRows().length) break;
       current = next;
       if (matches(next)) {
         this.#write("\r");
         await sleep(1_500);
         return { ok: true, row: next };
       }
+    }
+    // If the target is among the collected rows but the candidate-based search
+    // missed it (e.g. the picker scrolled the viewport without moving the
+    // selection marker), reopen and navigate by index.
+    const collectedList = [...collected.values()];
+    const idx = collectedList.findIndex((t) => matches(t));
+    if (idx >= 0) {
+      // scroll back to top
+      for (let s = 0; s < 80; s += 1) {
+        this.#write("\x1b[A");
+        await sleep(120);
+        const c = this.#pickerCandidate();
+        if (c === null || c === top) break;
+      }
+      // navigate down to the target
+      for (let s = 0; s < idx; s += 1) {
+        this.#write("\x1b[B");
+        await sleep(200);
+      }
+      await sleep(300);
+      this.#write("\r");
+      await sleep(1_500);
+      return { ok: true, row: collectedList[idx] };
     }
     this.#write("\x1b");
     return {
