@@ -185,24 +185,8 @@ if (args.includes("--serve-usage")) {
         warmPool.delete(effectiveCwd);
         sessions.set(id, { cwd, cli });
         latestCli = cli;
-        // Discover the full model list (scrolls the picker, so it captures
-        // every model, not just the 3 visible on screen) and persist it.
-        if (!modelsRefreshed) {
-          try {
-            await cli.ensureStarted();
-            const rows = await cli.listAllRows("/model");
-            const discovered = parseModelRows(rows);
-            if (discovered.length > 0) {
-              activeModels = discovered;
-              await saveCachedModels(discovered);
-              backend.catalog.models = modelState(DEFAULT_MODEL_ID, discovered);
-              modelsRefreshed = true;
-              log(`discovered ${discovered.length} models from the CLI at session/new: ${discovered.map((m) => m.name).join(", ")}`);
-            }
-          } catch (error) {
-            log(`model discovery at session/new failed: ${error instanceof Error ? error.message : String(error)}`);
-          }
-        }
+        // Model discovery (scrolls the /model picker, ~30s) is deferred to
+        // prompt() so session/new returns quickly; T3 times out otherwise.
         return id;
       },
       async prompt({ handle, text, modelId, modeId, signal, onText }) {
